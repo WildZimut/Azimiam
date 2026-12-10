@@ -141,4 +141,83 @@ void main() {
           throwsA(isA<AiException>()));
     });
   });
+
+  group('ServiceIa.extraireTexte (modèles de raisonnement, v0.8.6)', () {
+    test('contenu chaîne classique et null', () {
+      expect(ServiceIa.extraireTexte('bonjour'), 'bonjour');
+      expect(ServiceIa.extraireTexte(''), '');
+      expect(ServiceIa.extraireTexte(null), '');
+    });
+
+    test('contenu en liste de parties : thinking ignoré, text conservé', () {
+      // Forme réelle renvoyée par mistral-large-latest (modèle de
+      // raisonnement) : le cast direct en String? plantait l'analyse
+      // photo (« type 'List<dynamic>' is not a subtype of type 'String?' »).
+      final contenu = [
+        {
+          'type': 'thinking',
+          'thinking': [
+            {
+              'type': 'text',
+              'text': 'Je réfléchis : [{"nom": "Faux aliment", "grammes": 10}]',
+            },
+          ],
+          'closed': true,
+        },
+        {
+          'type': 'text',
+          'text': '[{"nom": "Café noir", "grammes": 200, "confiance": 0.9}]',
+        },
+      ];
+      final r = ServiceIa.parseJsonItems(ServiceIa.extraireTexte(contenu));
+      expect(r.length, 1);
+      expect(r[0].nom, 'Café noir');
+      expect(r[0].grammes, 200);
+    });
+
+    test('réponse complète type Mistral Large : thinking puis JSON en fences', () {
+      final contenu = [
+        {
+          'type': 'thinking',
+          'thinking': [
+            {'type': 'text', 'text': 'Analyse de la photo en cours...'},
+          ],
+          'closed': true,
+        },
+        {
+          'type': 'text',
+          'text': '```json\n[{"nom": "Pain complet", "grammes": 80, "confiance": 0.8}]\n```',
+        },
+      ];
+      final r = ServiceIa.parseJsonItems(ServiceIa.extraireTexte(contenu));
+      expect(r.length, 1);
+      expect(r[0].nom, 'Pain complet');
+      expect(r[0].grammes, 80);
+    });
+
+    test('plusieurs parties text concaténées (valeurs suggérées)', () {
+      final contenu = [
+        {'type': 'text', 'text': '{"kcal": 250, '},
+        {
+          'type': 'text',
+          'text': '"proteines": 26, "glucides": 0, "lipides": 15}',
+        },
+      ];
+      final v = ServiceIa.parseProposition(ServiceIa.extraireTexte(contenu));
+      expect(v.kcal, 250);
+      expect(v.proteines, 26);
+      expect(v.lipides, 15);
+    });
+
+    test('liste sans partie text : chaîne vide', () {
+      final contenu = [
+        {'type': 'thinking', 'thinking': [], 'closed': true},
+      ];
+      expect(ServiceIa.extraireTexte(contenu), '');
+    });
+
+    test('chaînes brutes dans la liste : concaténées par saut de ligne', () {
+      expect(ServiceIa.extraireTexte(['a', 'b']), 'a\nb');
+    });
+  });
 }

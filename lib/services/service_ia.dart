@@ -98,7 +98,10 @@ Tu es un expert en nutrition. Analyse la photo de ce repas.
       body: jsonEncode({
         'model': modele,
         'temperature': 0.2,
-        'max_tokens': 1024,
+        // Les modèles de raisonnement (Mistral Large) consomment une
+        // partie du budget de tokens pour leur réflexion interne avant
+        // la réponse visible : un plafond trop bas tronque le JSON.
+        'max_tokens': 2048,
         'messages': [
           {
             'role': 'user',
@@ -121,7 +124,7 @@ Tu es un expert en nutrition. Analyse la photo de ce repas.
     }
 
     final data = jsonDecode(utf8.decode(reponse.bodyBytes));
-    final contenu = data['choices'][0]['message']['content'] as String? ?? '';
+    final contenu = extraireTexte(data['choices'][0]['message']['content']);
     return parseJsonItems(contenu);
   }
 
@@ -246,7 +249,9 @@ Les glucides doivent inclure les sucres. Si l'aliment est inconnu, réponds {"er
       body: jsonEncode({
         'model': modele,
         'temperature': 0.2,
-        'max_tokens': 256,
+        // Voir analyserPhoto : le raisonnement interne consomme des
+        // tokens, 256 étaient insuffisants pour Mistral Large.
+        'max_tokens': 1024,
         'messages': [
           {
             'role': 'user',
@@ -263,7 +268,7 @@ Les glucides doivent inclure les sucres. Si l'aliment est inconnu, réponds {"er
     }
 
     final data = jsonDecode(utf8.decode(reponse.bodyBytes));
-    final contenu = data['choices'][0]['message']['content'] as String? ?? '';
+    final contenu = extraireTexte(data['choices'][0]['message']['content']);
     return parseProposition(contenu);
   }
 
@@ -310,6 +315,38 @@ Les glucides doivent inclure les sucres. Si l'aliment est inconnu, réponds {"er
           _versDouble(racine['glucides'] ?? racine['glucide']), 100),
       lipides: borne(_versDouble(racine['lipides'] ?? racine['lipide']), 100),
     );
+  }
+
+  /// Extrait le texte utile d'un « message.content » renvoyé par une API
+  /// chat completions.
+  ///
+  /// La plupart des modèles renvoient une simple chaîne, mais les modèles
+  /// de raisonnement (ex. mistral-large-latest) renvoient une LISTE de
+  /// parties : d'abord le « thinking » interne, puis la ou les parties
+  /// « text ». Un cast direct en String? fait alors planter l'appel
+  /// (« type 'List<dynamic>' is not a subtype of type 'String?' »,
+  /// signalé sur l'analyse photo avec Mistral Large en v0.8.5).
+  ///
+  /// On concatène les parties « text » (et les chaînes brutes de la
+  /// liste) et on ignore le thinking : il ne doit jamais arriver au
+  /// parsing JSON.
+  static String extraireTexte(dynamic contenu) {
+    if (contenu is String) return contenu;
+    if (contenu is List) {
+      final morceaux = <String>[];
+      for (final partie in contenu) {
+        if (partie is Map) {
+          if (partie['type'] == 'text' && partie['text'] is String) {
+            morceaux.add(partie['text'] as String);
+          }
+        } else if (partie is String) {
+          morceaux.add(partie);
+        }
+      }
+      return morceaux.join('\n');
+    }
+    if (contenu == null) return '';
+    return contenu.toString();
   }
 
   /// Traduit une erreur de l'appel IA en message compréhensible : les
